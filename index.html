@@ -169,6 +169,28 @@ dialog .ck input{min-height:0;width:20px;height:20px;accent-color:var(--red)}
 dialog .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 dialog .row .del{margin-left:auto;background:none;color:var(--red);border:1px solid var(--line)}
 dialog .err{color:var(--red);font-size:14px;margin:0;min-height:1em}
+dialog.pick{width:min(480px,calc(100% - 24px));overflow:hidden}
+dialog.pick[open]{animation:rise .35s ease}
+@keyframes rise{from{transform:translateY(24px) scale(.96);opacity:0}to{transform:none;opacity:1}}
+.pk-top{background:var(--red);color:#fff;padding:22px 22px 18px;text-align:center}
+.pk-lbl{font-size:14px;opacity:.85}
+.pk-name{font:800 clamp(32px,8vw,44px)/1.05 "Baloo 2",sans-serif;margin:6px 0 10px}
+.pk-price{display:inline-block;background:var(--mus);color:#2a1512;font-weight:600;border-radius:999px;padding:2px 14px}
+.pk-body{padding:18px 22px 22px;display:grid;gap:12px}
+.pk-body h4{margin:0;font:800 24px/1.1 "Baloo 2",sans-serif}
+.pinfo{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pinfo li{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.pinfo b{font-weight:600;color:var(--mute);min-width:80px}
+.pinfo a{color:var(--red);font-weight:600;text-underline-offset:3px}
+.pinfo .call{background:var(--red);color:#fff;text-decoration:none;border-radius:999px;padding:2px 12px;font-size:14px}
+.pinfo .muted{color:var(--mute)}
+.pk-menu .mh{font-size:13px;color:var(--mute);margin-bottom:4px}
+.pk-menu ul{list-style:none;margin:0;padding:0;max-height:150px;overflow:auto;border-top:1px solid var(--line)}
+.pk-menu li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.pk-note{margin:0;font-size:14px;color:var(--mute)}
+.pk-note:empty{display:none}
+.pk-act{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+.pk-act button{min-height:52px;font-size:17px}
 </style>
 <dialog id="dq">
  <form id="fq">
@@ -184,6 +206,23 @@ dialog .err{color:var(--red);font-size:14px;margin:0;min-height:1em}
    <button class="del" type="button" id="q-del" hidden>Xóa quán</button>
   </div>
  </form>
+</dialog>
+<dialog id="dr" class="pick" aria-labelledby="r-name">
+ <div class="pk-top">
+  <div class="pk-lbl">Vòng quay chọn</div>
+  <div class="pk-name" id="r-name"></div>
+  <div class="pk-price" id="r-price"></div>
+ </div>
+ <div class="pk-body">
+  <h4 id="r-shop"></h4>
+  <ul class="pinfo" id="r-info"></ul>
+  <div class="pk-menu" id="r-menu"></div>
+  <p class="pk-note" id="r-note"></p>
+  <div class="pk-act">
+   <button class="pri" id="r-ok">Chốt món này</button>
+   <button class="sec" id="r-again">Quay lại</button>
+  </div>
+ </div>
 </dialog>
 <dialog id="dm">
  <form id="fm">
@@ -319,7 +358,8 @@ function draw(){
 }
 const ro=new ResizeObserver(draw);ro.observe(cv);
 
-$("spin").addEventListener("click",async()=>{
+let pick=null,pickPool=null,confirmed=false;
+async function spin(){
  if(busy)return;
  const p=pool();wheel=p.list;
  if(!wheel.length){$("note").textContent="Chưa có món nào trên vòng quay. Thêm quán và món ở phần bên dưới.";return}
@@ -337,24 +377,12 @@ $("spin").addEventListener("click",async()=>{
   requestAnimationFrame(step);
  });
  rot=((rot%T)+T)%T;busy=false;$("spin").disabled=false;
- const m=wheel[i],q=quanOf(m.quan_id)||{};
- const rec={ngay:TODAY,mon_id:m.id,ten_mon:m.ten,quan_id:m.quan_id,ten_quan:q.ten||"",gia:m.gia,luc:new Date().toISOString()};
- month=TODAY.slice(0,7);
- try{
-  await send({action:"eat",rec},d=>{d.daan=d.daan.filter(r=>r.ngay!==TODAY);d.daan.push(rec)});
-  $("note").textContent=p.all?"Món nào cũng vừa ăn gần đây, nên quay trên cả danh sách.":"Đã lưu. Không ưng thì bấm QUAY LẠI.";
- }catch(e){$("note").textContent="Chưa ghi được kết quả. Kiểm tra mạng rồi quay lại."}
- popResult();
-});
+ pick=wheel[i];pickPool=p;openPick();
+}
+$("spin").addEventListener("click",spin);
 
-function showToday(){
- const v=todayRec();
- $("spin").textContent=v?"QUAY LẠI":"QUAY";
- if(!v){$("res").textContent="Bấm QUAY nhé!";$("shop").textContent="";$("info").innerHTML="";return}
- const m=D.mon.find(x=>x.id===v.mon_id),q=quanOf(v.quan_id)||{ten:v.ten_quan};
- const gia=m?m.gia:v.gia;
- $("res").textContent=m?m.ten:v.ten_mon;
- $("shop").innerHTML=esc(q.ten||"")+(gia?`<span class="price">${esc(money(gia))}</span>`:"");
+/* Popup kết quả: chốt hoặc quay lại */
+function infoHtml(q){
  let h="";
  if(q.dia_chi){
   const map="https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(q.dia_chi);
@@ -365,7 +393,44 @@ function showToday(){
   h+=`<li><b>Điện thoại</b><span>${esc(q.sdt)}</span><a class="call" href="tel:${esc(tel)}">Gọi</a></li>`;
  }
  if(q.ghi_chu)h+=`<li><b>Ghi chú</b><span>${esc(q.ghi_chu)}</span></li>`;
- $("info").innerHTML=h;
+ return h;
+}
+function openPick(){
+ const m=pick,q=quanOf(m.quan_id)||{ten:""};
+ confirmed=false;
+ $("r-name").textContent=m.ten;
+ $("r-price").textContent=m.gia?money(m.gia):"Chưa có giá";
+ $("r-shop").textContent=q.ten;
+ $("r-info").innerHTML=infoHtml(q)||'<li><span class="muted">Quán chưa có địa chỉ, SĐT.</span></li>';
+ const others=D.mon.filter(x=>x.quan_id===m.quan_id&&x.id!==m.id).sort((a,b)=>a.ten.localeCompare(b.ten,"vi"));
+ $("r-menu").innerHTML=others.length?`<div class="mh">Món khác của quán</div><ul>${others.map(x=>`<li><span>${esc(x.ten)}</span><span>${x.gia?esc(money(x.gia)):"–"}</span></li>`).join("")}</ul>`:"";
+ const was=todayRec();
+ $("r-note").textContent=pickPool.all?"Món nào cũng vừa ăn gần đây, nên đã quay trên cả danh sách.":was?`Hôm nay đã chốt: ${was.ten_mon}. Chốt món này sẽ thay thế.`:"";
+ $("r-ok").disabled=false;$("r-again").disabled=false;
+ $("dr").showModal();$("r-ok").focus();
+}
+$("r-ok").addEventListener("click",async()=>{
+ const m=pick,q=quanOf(m.quan_id)||{};
+ const rec={ngay:TODAY,mon_id:m.id,ten_mon:m.ten,quan_id:m.quan_id,ten_quan:q.ten||"",gia:m.gia,luc:new Date().toISOString()};
+ confirmed=true;$("dr").close();month=TODAY.slice(0,7);
+ try{
+  await send({action:"eat",rec},d=>{d.daan=d.daan.filter(r=>r.ngay!==TODAY);d.daan.push(rec)});
+  $("note").textContent="Đã chốt và lưu. Muốn đổi thì bấm QUAY LẠI.";
+ }catch(e){$("note").textContent="Chưa lưu được. Kiểm tra mạng rồi chốt lại."}
+ popResult();
+});
+$("r-again").addEventListener("click",()=>{$("dr").close();spin()});
+$("dr").addEventListener("close",()=>{if(!confirmed&&!busy){showToday();$("note").textContent=todayRec()?"Món đã chốt hôm nay vẫn giữ nguyên.":"Chưa chốt món nào. Bấm QUAY để thử lại."}});
+
+function showToday(){
+ const v=todayRec();
+ $("spin").textContent=v?"QUAY LẠI":"QUAY";
+ if(!v){$("res").textContent="Bấm QUAY nhé!";$("shop").textContent="";$("info").innerHTML="";return}
+ const m=D.mon.find(x=>x.id===v.mon_id),q=quanOf(v.quan_id)||{ten:v.ten_quan};
+ const gia=m?m.gia:v.gia;
+ $("res").textContent=m?m.ten:v.ten_mon;
+ $("shop").innerHTML=esc(q.ten||"")+(gia?`<span class="price">${esc(money(gia))}</span>`:"");
+ $("info").innerHTML=infoHtml(q);
 }
 function popResult(){const r=$("res");r.classList.remove("pop");void r.offsetWidth;r.classList.add("pop")}
 
